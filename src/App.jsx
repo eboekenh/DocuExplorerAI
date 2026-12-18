@@ -533,6 +533,17 @@ export default function App({ isGuestMode = false }) {
   });
   const t = translations[lang];
 
+  // Search state, declared before the search callbacks that use it
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
+  const [searchFilters, setSearchFilters] = useState({
+    searchIn: 'all', // 'title', 'content', 'annotations', 'all'
+    language: 'any', // 'en', 'tr', 'de', 'any'
+    dateRange: 'any', // 'today', 'week', 'month', 'any'
+    annotated: 'any' // 'yes', 'no', 'any'
+  });
+  const [showRecentOnly, setShowRecentOnly] = useState(false);
+
   const [documentTitle, setDocumentTitle] = useState('');
   const [paragraphs, setParagraphs] = useState([]);
   const [annotations, setAnnotations] = useState({}); 
@@ -546,6 +557,8 @@ export default function App({ isGuestMode = false }) {
   const [showHistory, setShowHistory] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
   
   // Sidebar state
   const [showSidebar, setShowSidebar] = useState(window.innerWidth >= 768); // Show by default on desktop
@@ -638,17 +651,7 @@ export default function App({ isGuestMode = false }) {
       search_term: sidebarSearch 
     });
   }, [sidebarSearch]);
-  // Search state
-  const [sidebarSearch, setSidebarSearch] = useState('');
-  const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
-  const [searchFilters, setSearchFilters] = useState({
-    searchIn: 'all', // 'title', 'content', 'annotations', 'all'
-    language: 'any', // 'en', 'tr', 'de', 'any'
-    dateRange: 'any', // 'today', 'week', 'month', 'any'
-    annotated: 'any' // 'yes', 'no', 'any'
-  });
-  const [showRecentOnly, setShowRecentOnly] = useState(false);
-  
+
   const menuRef = useRef(null);
   const saveTimeoutRef = useRef(null);
 
@@ -1759,74 +1762,16 @@ export default function App({ isGuestMode = false }) {
                 )}
               </div>
             )}
-                        {/* Session Export */}
-                        <button
-                          onClick={() => {
-                            handleExport();
-                            setShowExportMenu(false);
-                          }}
-                          className="w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <FileText size={16} />
-                          {t.exportSession}
-                          <span className="text-xs text-slate-400 ml-auto">JSON</span>
-                        </button>
-
-                        <hr className="my-1 border-slate-100" />
-
-                        {/* Notes Export Options */}
-                        <div className="px-3 py-1">
-                          <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                            {t.exportNotes}
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={() => {
-                            exportNotes('markdown');
-                            setShowExportMenu(false);
-                          }}
-                          className="w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <FileText size={16} />
-                          {t.exportNotesMarkdown}
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            exportNotes('html');
-                            setShowExportMenu(false);
-                          }}
-                          className="w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <Globe size={16} />
-                          {t.exportNotesHtml}
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            exportNotes('json');
-                            setShowExportMenu(false);
-                          }}
-                          className="w-full px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                        >
-                          <FileText size={16} />
-                          {t.exportNotesJson}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-            )}
 
             {/* Yeni Belge Butonu */}
-                <button 
-                  onClick={handleNewDocument}
-                  className="text-sm font-medium text-slate-500 hover:text-red-600 transition-colors flex items-center gap-1.5 bg-slate-100 hover:bg-red-50 px-3 py-1.5 rounded-lg"
-                >
-                  <Plus size={16} />
-                  <span className="hidden sm:inline">{t.newDoc}</span>
-                </button>
+            {paragraphs.length > 0 && (
+              <button 
+                onClick={handleNewDocument}
+                className="text-sm font-medium text-slate-500 hover:text-red-600 transition-colors flex items-center gap-1.5 bg-slate-100 hover:bg-red-50 px-3 py-1.5 rounded-lg"
+              >
+                <Plus size={16} />
+                <span className="hidden sm:inline">{t.newDoc}</span>
+              </button>
             )}
 
             {/* Döküman Geçmişi Butonu */}
