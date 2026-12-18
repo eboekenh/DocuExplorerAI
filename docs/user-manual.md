@@ -13,7 +13,7 @@
 DocuWeb transforms how you interact with documents by adding intelligent, interactive annotations powered by AI. Upload any document and start asking questions to get instant explanations, summaries, and insights.
 
 ### 30-Second Setup
-1. **Visit**: [https://docuweb-app.vercel.app](https://docuweb-app.vercel.app)
+1. **Visit**: [https://docuexplorerai.netlify.app](https://docuexplorerai.netlify.app)
 2. **Sign Up**: Create your free account with email and password
 3. **Upload**: Drop your first document or paste text content
 4. **Select & Ask**: Highlight any text and ask your question

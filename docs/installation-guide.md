@@ -18,8 +18,8 @@
 ### 5-Minute Setup
 ```bash
 # Clone the repository
-git clone https://github.com/yourorg/docuweb-app.git
-cd docuweb-app
+git clone https://github.com/eboekenh/DocuExplorerAI.git
+cd DocuExplorerAI
 
 # Install dependencies
 npm install
