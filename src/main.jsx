@@ -74,6 +74,7 @@ function AuthGate({ children }) {
   const t = authTranslations[lang]
 
   useEffect(() => {
+    if (!supabase) return
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session)
       setLoading(false)
@@ -110,6 +111,9 @@ function AuthGate({ children }) {
   const handleGuestMode = () => {
     setIsGuestMode(true)
   }
+
+  // Without a database there is nothing to sign in to, so the demo opens directly
+  if (!supabase) return React.cloneElement(children, { isGuestMode: true })
 
   if (loading) return null
 

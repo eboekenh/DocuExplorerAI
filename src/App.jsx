@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from './supabaseClient.js';
+import { getGeminiKey, setGeminiKey } from './aiKey.js';
 import { 
   trackAIResponse, 
   trackUserAction, 
@@ -8,6 +9,7 @@ import {
 } from './analytics.js';
 import { 
   Upload, 
+  KeyRound,
   FileText, 
   Sparkles, 
   X, 
@@ -115,7 +117,20 @@ const translations = {
     aiRequestFailedRetry: "AI isteği tekrar başarısız oldu:",
     recent: "Son 10",
     all: "Tümü",
-    demoMode: "Demo Modu"
+    demoMode: "Demo Modu",
+    demoBanner: "Demo: Belgeniz bu tarayıcıda kalır ve sayfa kapanınca silinir.",
+    demoSignUp: "Kaydetmek için üye ol",
+    keyBtn: "AI anahtarı",
+    keyTitle: "Açıklamalar için kendi Gemini anahtarını gir",
+    keyInfo: "Anahtar yalnızca bu sekmede tutulur, sekme kapanınca silinir. Soru sorduğunda seçtiğin metin ve sorun bu anahtarla Google'a gönderilir.",
+    keyGet: "Google AI Studio'dan anahtar al",
+    keySave: "Kaydet",
+    keyDelete: "Anahtarı sil",
+    keyActive: "Anahtar kayıtlı. Şimdi metinde bir yer seçip soru sorabilirsin.",
+    noKey: "Önce yukarıdaki “AI anahtarı” alanına kendi Gemini anahtarını gir, sonra tekrar dene.",
+    badKey: "Google bu anahtarı kabul etmedi. Lütfen anahtarı kontrol et.",
+    quotaErr: "Bu anahtarın kullanım sınırı doldu. Biraz sonra tekrar dene.",
+    offlineErr: "İnternet bağlantısı yok."
   },
   en: {
     subtitle: "Turn Text into a Living Website",
@@ -181,7 +196,20 @@ const translations = {
     aiRequestFailedRetry: "AI request failed again:",
     recent: "Recent 10",
     all: "All",
-    demoMode: "Demo Mode"
+    demoMode: "Demo Mode",
+    demoBanner: "Demo: your document stays in this browser and is gone when you close the page.",
+    demoSignUp: "Sign up to save your work",
+    keyBtn: "AI key",
+    keyTitle: "Enter your own Gemini key for explanations",
+    keyInfo: "The key is kept in this tab only and is gone when you close it. When you ask a question, the selected text and your question are sent to Google with this key.",
+    keyGet: "Get a key in Google AI Studio",
+    keySave: "Save",
+    keyDelete: "Delete key",
+    keyActive: "Key saved. Now select something in the text and ask a question.",
+    noKey: "Enter your own Gemini key under “AI key” at the top first, then try again.",
+    badKey: "Google did not accept this key. Please check it.",
+    quotaErr: "The limit of this key is used up. Please try again later.",
+    offlineErr: "There is no internet connection."
   },
   de: {
     subtitle: "Verwandle Text in eine lebendige Website",
@@ -247,7 +275,20 @@ const translations = {
     aiRequestFailedRetry: "KI-Anfrage erneut fehlgeschlagen:",
     recent: "Letzte 10",
     all: "Alle",
-    demoMode: "Demo Modus"
+    demoMode: "Demo Modus",
+    demoBanner: "Demo: Dein Dokument bleibt in diesem Browser und ist nach dem Schließen der Seite weg.",
+    demoSignUp: "Zum Speichern registrieren",
+    keyBtn: "KI Schlüssel",
+    keyTitle: "Eigenen Gemini Schlüssel für Erklärungen eingeben",
+    keyInfo: "Der Schlüssel bleibt nur in diesem Tab und ist nach dem Schließen weg. Bei einer Frage werden der markierte Text und die Frage mit diesem Schlüssel an Google gesendet.",
+    keyGet: "Schlüssel in Google AI Studio holen",
+    keySave: "Speichern",
+    keyDelete: "Schlüssel löschen",
+    keyActive: "Schlüssel gespeichert. Markiere jetzt etwas im Text und stelle eine Frage.",
+    noKey: "Gib zuerst oben unter „KI Schlüssel“ deinen eigenen Gemini Schlüssel ein und versuche es dann erneut.",
+    badKey: "Google hat diesen Schlüssel nicht akzeptiert. Bitte prüfe ihn.",
+    quotaErr: "Das Limit dieses Schlüssels ist erreicht. Bitte später erneut versuchen.",
+    offlineErr: "Keine Internetverbindung."
   }
 };
 
@@ -264,7 +305,8 @@ const executeWithRetry = async (fn, maxAttempts = 3, baseDelay = 1000) => {
     } catch (error) {
       console.warn(`Attempt ${attempt} failed:`, error.message);
       
-      if (attempt === maxAttempts) {
+      // A wrong key or a used up limit does not get better by asking again
+      if (attempt === maxAttempts || (error.status >= 400 && error.status < 500)) {
         throw error;
       }
       
@@ -291,50 +333,58 @@ const withTimeout = (promise, timeout = 30000) => {
   ]);
 };
 
-// Gemini API çağrısı (Enhanced)
-const callGemini = async (prompt, systemPromptText) => {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) return null;
-  if (!isOnline()) throw new Error('Network connection unavailable');
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
-  const payload = {
-    contents: [{ parts: [{ text: prompt }] }],
-    systemInstruction: { parts: [{ text: systemPromptText }] },
-    tools: [{ google_search: {} }]
-  };
-
-  const fetchRequest = fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-
-  const response = await withTimeout(fetchRequest, 30000); // 30 second timeout
-
-  if (response.status === 429) return null; // Rate limit → fallback
-  if (response.status === 503) return null; // Service unavailable → fallback
+// Gemini request with the visitor's own key. Nothing in the published code holds a key.
+const requestGemini = async (apiKey, prompt, systemPromptText, withSearch) => {
+  const response = await withTimeout(fetch(
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        systemInstruction: { parts: [{ text: systemPromptText }] },
+        ...(withSearch ? { tools: [{ google_search: {} }] } : {})
+      })
+    }
+  ), 30000);
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Gemini HTTP ${response.status}: ${errorText}`);
+    const error = new Error(`Gemini HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+};
+
+const callGemini = async (prompt, systemPromptText) => {
+  const apiKey = getGeminiKey();
+  if (!apiKey) return null;
+
+  let data;
+  try {
+    data = await requestGemini(apiKey, prompt, systemPromptText, true);
+  } catch (error) {
+    // Search has its own, smaller limit: answer without sources instead of not at all
+    if (error.status !== 429) throw error;
+    data = await requestGemini(apiKey, prompt, systemPromptText, false);
   }
 
-  const data = await response.json();
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "Yanıt alınamadı.";
+  const candidate = data.candidates?.[0];
+  const text = (candidate?.content?.parts || []).map(part => part.text || '').join('').trim();
+  if (!text) return null;
 
-  const attributions = data.candidates?.[0]?.groundingMetadata?.groundingAttributions || [];
-  const extractedSources = attributions
-    .map(a => a.web)
-    .filter(web => web && web.uri && web.title)
+  const webPages = (candidate.groundingMetadata?.groundingChunks || [])
+    .map(chunk => chunk.web)
+    .filter(web => web && /^https?:/.test(web.uri) && web.title)
     .map(web => ({ uri: web.uri, title: web.title }));
-  const uniqueSources = Array.from(new Map(extractedSources.map(item => [item.uri, item])).values());
+  const sources = Array.from(new Map(webPages.map(web => [web.uri, web])).values());
 
-  return { text, sources: uniqueSources };
+  return { text, sources };
 };
 
 // HuggingFace Inference API çağrısı (Enhanced)
 const callHuggingFace = async (prompt, systemPromptText) => {
-  const apiKey = import.meta.env.VITE_HF_API_KEY;
+  // Only on your own computer: a token in a published web page can be read by everyone
+  const apiKey = import.meta.env.DEV ? import.meta.env.VITE_HF_API_KEY : '';
   if (!apiKey) return null;
   if (!isOnline()) throw new Error('Network connection unavailable');
 
@@ -385,13 +435,8 @@ const callAI = async (prompt, langCode = 'tr') => {
 
   // Check network connectivity first
   if (!isOnline()) {
-    const errorResult = { 
-      text: translations[langCode].aiServicesDown + " (No internet connection)", 
-      sources: [], 
-      error: 'network' 
-    };
     trackAIResponse('network_check', performance.now() - startTime, false, 'no_connection');
-    return errorResult;
+    throw new Error(translations[langCode].offlineErr);
   }
 
   const providers = [
@@ -444,10 +489,12 @@ const callAI = async (prompt, langCode = 'tr') => {
 
   // All providers failed - return appropriate error message
   const totalTime = performance.now() - startTime;
-  const errorMessage = lastError?.message.includes('Network connection') 
-    ? translations[langCode].aiServicesDown + " (Network unavailable)"
-    : translations[langCode].aiServicesDown;
-    
+  const texts = translations[langCode];
+  const errorMessage = !getGeminiKey() && !lastError ? texts.noKey
+    : [400, 401, 403].includes(lastError?.status) ? texts.badKey
+    : lastError?.status === 429 ? texts.quotaErr
+    : texts.aiServicesDown;
+
   // Track complete failure
   trackUserAction('ai_request_failed', { 
     total_time: totalTime,
@@ -455,12 +502,7 @@ const callAI = async (prompt, langCode = 'tr') => {
     all_providers_failed: true
   });
     
-  return { 
-    text: errorMessage, 
-    sources: [], 
-    error: 'all_failed',
-    lastError: lastError?.message 
-  };
+  throw new Error(errorMessage);
 };
 
 // Seçilen metnin asıl paragraf içindeki başlangıç/bitiş indislerini hesaplar
@@ -558,6 +600,15 @@ export default function App({ isGuestMode = false }) {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
+  const [hasKey, setHasKey] = useState(() => !!getGeminiKey());
+  const [showKeyPanel, setShowKeyPanel] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+
+  const saveKey = (value) => {
+    setGeminiKey(value.trim());
+    setHasKey(!!value.trim());
+    setKeyInput('');
+  };
   const [tutorialStep, setTutorialStep] = useState(0);
   
   // Sidebar state
@@ -1397,7 +1448,7 @@ export default function App({ isGuestMode = false }) {
         const updatedAnns = paragraphAnns.map(ann => 
           ann.id === annotationId ? { 
             ...ann, 
-            answer: `${translations[lang].aiRequestFailed} ${error.message}`, 
+            answer: `${error.message}`, 
             sources: [], 
             loading: false,
             hasError: true,
@@ -1444,7 +1495,7 @@ export default function App({ isGuestMode = false }) {
         const updatedAnns = paragraphAnns.map(ann => 
           ann.id === annotationId ? { 
             ...ann, 
-            answer: `${translations[lang].aiRequestFailedRetry} ${error.message}`, 
+            answer: `${error.message}`, 
             sources: [], 
             loading: false,
             hasError: true,
@@ -1628,7 +1679,7 @@ export default function App({ isGuestMode = false }) {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans selection:bg-indigo-100 selection:text-indigo-900">
       
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="max-w-5xl mx-auto px-4 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-3">
             {/* Sidebar Toggle for Mobile/Desktop */}
             <button
@@ -1683,6 +1734,17 @@ export default function App({ isGuestMode = false }) {
                 }} className={`block w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 transition-colors ${lang === 'de' ? 'text-indigo-600 font-bold bg-indigo-50/50' : 'text-slate-600'}`}>Deutsch</button>
               </div>
             </div>
+
+            {/* Own AI key */}
+            <button
+              onClick={() => setShowKeyPanel(!showKeyPanel)}
+              aria-expanded={showKeyPanel}
+              aria-label={t.keyBtn}
+              className={`text-sm font-medium flex items-center gap-1.5 border px-3 py-1.5 rounded-lg shadow-sm transition-colors ${hasKey ? 'text-green-700 bg-green-50 border-green-200' : 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100'}`}
+            >
+              <KeyRound size={16} />
+              <span className="hidden sm:inline">{t.keyBtn}</span>
+            </button>
 
             {/* İçe Aktar Butonu (Her zaman görünür) */}
             <label className="text-sm font-medium text-slate-600 hover:text-indigo-600 transition-colors flex items-center gap-1.5 cursor-pointer bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-3 py-1.5 rounded-lg shadow-sm">
@@ -1784,6 +1846,7 @@ export default function App({ isGuestMode = false }) {
             </button>
 
             {/* Çıkış Yap Butonu */}
+            {supabase && (
             <button
               onClick={handleLogout}
               className="text-sm font-medium text-slate-400 hover:text-red-500 transition-colors flex items-center gap-1.5 p-2 rounded-lg hover:bg-red-50"
@@ -1791,25 +1854,49 @@ export default function App({ isGuestMode = false }) {
             >
               <LogOut size={16} />
             </button>
+            )}
           </div>
         </div>
       </header>
 
+      {showKeyPanel && (
+        <section className="bg-white border-b border-slate-200 shadow-sm px-4 py-4">
+          <div className="max-w-2xl mx-auto">
+            <h2 className="text-base font-bold text-slate-800">{t.keyTitle}</h2>
+            <p className="text-sm text-slate-600 mt-1">{t.keyInfo}</p>
+            {hasKey ? (
+              <div className="flex flex-wrap items-center gap-3 mt-3">
+                <p role="status" className="text-sm text-green-700">{t.keyActive}</p>
+                <button onClick={() => saveKey('')} className="text-sm font-medium text-red-700 border border-red-200 px-3 py-2 rounded-lg hover:bg-red-50">{t.keyDelete}</button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => { e.preventDefault(); if (keyInput.trim()) saveKey(keyInput); }} className="flex flex-wrap gap-2 mt-3">
+                <input
+                  type="password"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  aria-label={t.keyTitle}
+                  placeholder="Gemini API key"
+                  autoComplete="off"
+                  className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-3 py-2 text-base"
+                />
+                <button type="submit" className="bg-indigo-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-indigo-700">{t.keySave}</button>
+              </form>
+            )}
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" className="inline-block mt-3 text-sm text-indigo-600 underline">{t.keyGet}</a>
+          </div>
+        </section>
+      )}
+
       {/* Demo Banner */}
       {isGuestMode && (
-        <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-4 py-3 text-center text-sm font-medium shadow-lg animate-in slide-in-from-top-2">
-          <div className="max-w-5xl mx-auto flex items-center justify-center gap-2">
-            <Sparkles size={16} className="flex-shrink-0" />
-            <span>
-              <strong>Demo Mode:</strong> Try all features! Data won't be saved. {' '}
-              <button 
-                onClick={() => window.location.reload()} 
-                className="underline hover:no-underline font-semibold"
-              >
-                Sign up to save your work
-              </button>
-            </span>
-          </div>
+        <div className="bg-amber-100 text-amber-900 border-b border-amber-200 px-4 py-2.5 text-center text-sm font-medium">
+          {t.demoBanner}{' '}
+          {supabase && (
+            <button onClick={() => window.location.reload()} className="underline hover:no-underline font-semibold">
+              {t.demoSignUp}
+            </button>
+          )}
         </div>
       )}
 
